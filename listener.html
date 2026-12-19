@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SOOP 채팅 리스너 — 신청곡 감지</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; background: #111; color: #eee; }
+  header { padding: 16px 20px; background: #1d1d1d; border-bottom: 2px solid #00c8ff; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: #aaa; font-size: 13px; line-height: 1.6; }
+  main { padding: 16px 20px; max-width: 900px; }
+  .card { background: #1d1d1d; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 10px; font-size: 16px; }
+  label { display: block; font-size: 13px; color: #aaa; margin: 10px 0 4px; }
+  input[type=text], input[type=password] { width: 100%; padding: 10px; font-size: 14px; border-radius: 6px; border: 1px solid #444; background: #111; color: #eee; }
+  input[type=number] { width: 120px; padding: 10px; font-size: 14px; border-radius: 6px; border: 1px solid #444; background: #111; color: #eee; }
+  button { padding: 10px 16px; font-size: 15px; border-radius: 6px; border: 1px solid #444; background: #2a2a2a; color: #eee; cursor: pointer; margin-right: 8px; margin-top: 10px; }
+  button.primary { background: #00c8ff; color: #00222e; border-color: #00c8ff; font-weight: bold; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { font-size: 15px; font-weight: bold; }
+  #status.ok { color: #7dff9e; }
+  #status.bad { color: #ff9a9a; }
+  .warn { background: #332200; border: 1px solid #8a6d00; border-radius: 8px; padding: 12px 14px; font-size: 13px; line-height: 1.7; color: #ffd97d; margin-bottom: 14px; }
+  #log { background: #000; border: 1px solid #333; border-radius: 8px; padding: 12px; height: 420px; overflow-y: auto; font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  .log-donation { color: #ffd700; font-weight: bold; }
+  .log-song { color: #7dff9e; font-weight: bold; }
+  .log-info { color: #7dd8ff; }
+  .log-err { color: #ff9a9a; }
+  #pending { font-size: 14px; color: #ffd700; margin-top: 8px; min-height: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📡 SOOP 채팅 리스너 — 신청곡 감지</h1>
+  <p>내 방송의 채팅·후원 이벤트를 SOOP Chat SDK로 받아, 별풍선 10개 + 메시지를 신청곡으로 player에 보냅니다.<br>
+  위플랩은 이 과정에 관여하지 않습니다. 위플랩은 후원 알림·채팅 오버레이 표시용으로 그대로 두세요.</p>
+</header>
+
+<main>
+  <div class="warn">
+    ⚠️ <b>SDK 사용법 — 소스에서 직접 확인됨 (2026-12-07).</b><br>
+    SOOP Chat SDK 파일(sooplive-chat-sdk.js)을 직접 읽어 확인했습니다.
+    이 SDK에는 <b>on / addEventListener / subscribe / onMessage / init / setChannel 메서드가 없습니다.</b>
+    맞는 구독 방식은 <b>handleMessageReceived((action, message) =&gt; ...)</b> 하나뿐이고,
+    일반 채팅은 action <b>"MESSAGE"</b>로 옵니다. 채널은 access_token 소유자의 방송으로 자동 결정되므로 채널 ID를 SDK에 넘길 필요가 없습니다.<br><br>
+    별풍선은 따로 주의하세요. 일반 별풍선(SVC_SENDBALLOON, 코드 18)은 message 핸들러가 없어서,
+    <b>bindDebuggingChannel</b>로 오는 원시 패킷(code 18)으로만 잡힙니다. 개수 필드는 SDK 안의 샘플 패킷 기준 인덱스 4로 추정하고 있으니,
+    첫 라이브에서 디버그 로그에 찍힌 실제 패킷으로 확정하세요. 광고 별풍선은 action "ADBALLOON_GIFTED"로 옵니다.<br><br>
+    🔒 CLIENT_SECRET과 access_token은 절대 다른 사람과 공유하지 마세요. 이 값들은 브라우저 메모리에만 있고 서버로 보내지 않습니다.
+  </div>
+
+  <div class="card">
+    <h2>1. SOOP Developers 연결 정보</h2>
+    <p style="font-size:13px;color:#aaa;line-height:1.6;margin:0 0 6px;">
+      <a href="https://developers.sooplive.com/" target="_blank" rel="noopener" style="color:#7dd8ff;">developers.sooplive.com</a>에서
+      앱을 만들고 발급받은 값을 입력하세요. (README "SOOP Developers 가입" 참고)
+    </p>
+    <label>CLIENT_ID</label>
+    <input type="text" id="client-id" placeholder="SOOP Developers 앱의 CLIENT_ID">
+    <label>CLIENT_SECRET</label>
+    <input type="password" id="client-secret" placeholder="CLIENT_SECRET (공유 금지)">
+    <label>access_token</label>
+    <input type="password" id="access-token" placeholder="발급받은 access_token">
+    <label>채널 ID (스테이션 ID) — 참고용 (SDK는 access_token 소유자 방송에 자동 연결, 입력 안 해도 됨)</label>
+    <input type="text" id="channel-id" placeholder="예: 본인 SOOP 스테이션 ID (config.json의 channel_id와 같은 값)">
+    <label>신청으로 인정할 별풍선 개수</label>
+    <input type="number" id="balloon-count" value="10" min="1">
+    <br>
+    <button type="button" class="primary" id="connect-btn">연결</button>
+    <button type="button" id="disconnect-btn" disabled>연결 해제</button>
+    <div style="margin-top:10px;">상태: <span id="status">미연결</span></div>
+    <div id="pending"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. 수동 테스트 (SOOP 연결 없이)</h2>
+    <label>곡명 (가수 - 곡명)</label>
+    <input type="text" id="manual-title" placeholder="예: 아이유 - 밤편지">
+    <label>신청자 닉네임</label>
+    <input type="text" id="manual-requester" placeholder="예: 테스트시청자">
+    <button type="button" id="manual-send-btn">player 대기열에 직접 보내기</button>
+    <span id="manual-msg" style="font-size:13px;color:#aaa;margin-left:8px;"></span>
+  </div>
+
+  <div class="card">
+    <h2>3. 디버그 로그 — 들어오는 모든 원시 이벤트 (최신이 위)</h2>
+    <p style="font-size:13px;color:#aaa;margin:0 0 10px;line-height:1.6;">
+      별풍선을 쏘면 여기에 SDK 이벤트와 원시 패킷이 찍혀야 합니다. 아무것도 안 찍히면 연결·권한 문제이고,
+      별풍선 패킷(code 18)이 찍히는데 개수가 다르게 읽히면 EVENT_CONFIG의 balloonPacketCountIndex를
+      실제 패킷에 맞게 고치세요. 채팅은 SDK [MESSAGE]로, 광고 별풍선은 SDK [ADBALLOON_GIFTED]로 표시됩니다.
+    </p>
+    <div id="log"></div>
+    <button type="button" id="clear-log-btn">로그 지우기</button>
+  </div>
+</main>
+
+<script src="https://static.sooplive.com/build/chat-sdk/sooplive-chat-sdk.js"></script>
+<script>
+/* =====================================================================
+   EVENT_CONFIG — SOOP Chat SDK 소스에서 직접 검증됨 (2026-12-07)
+   소스: https://static.sooplive.com/build/chat-sdk/sooplive-chat-sdk.js
+   ---------------------------------------------------------------------
+   - 구독: chat.handleMessageReceived((action, message) => ...) 하나뿐.
+     모든 패킷이 (action, message) 쌍으로 이 콜백 하나로 온다.
+   - 일반 채팅: action "MESSAGE",
+     message = { userId, userNickname, message, color,
+                 subscriptionMonths, accSubscriptionMonths }
+   - 광고 별풍선: action "ADBALLOON_GIFTED",
+     message = { bjId, userId, userNickname, count, imageUrl, title, ... }
+   - 일반 별풍선: 서비스 코드 18 (SVC_SENDBALLOON)에는 message 핸들러가
+     아예 없어서 handleMessageReceived로는 절대 안 온다.
+     bindDebuggingChannel 콜백 (type, alias, code, packet, retCode)으로
+     오는 원시 패킷(code 18)으로만 잡힌다. SDK 안의 샘플 패킷:
+       ["zzihyuny123","mobqq04","정기후원222","1","11","0","287",
+        "evt274263e1f103e","0","1",""]
+     → [0]=보낸 사람 ID, [2]=닉네임, [4]=개수(샘플이 11개짜리)로 추정.
+     첫 라이브에서 실제 패킷을 보고 balloonPacketCountIndex를 확정할 것.
+   ===================================================================== */
+const EVENT_CONFIG = {
+  // 별풍선 개수 기본값 (config.json의 balloon_count와 같은 값으로 맞추세요)
+  balloonCount: 10,
+  // 별풍선 후원 뒤에 오는 메시지를 기다리는 시간 (밀리초)
+  waitForMessageMs: 10000,
+  // 별풍선 원시 패킷(code 18)에서 개수가 들어 있는 인덱스 (샘플 패킷 기준 추정)
+  balloonPacketCountIndex: 4,
+};
+
+/* ---------- 상태 ---------- */
+let chat = null;
+let connected = false;
+let pendingDonation = null; // { user, nickname, time }
+let pendingTimer = null;
+
+const $ = (id) => document.getElementById(id);
+const logEl = $("log");
+
+function logLine(text, cls) {
+  const div = document.createElement("div");
+  if (cls) div.className = cls;
+  div.textContent = "[" + new Date().toLocaleTimeString("ko-KR") + "] " + text;
+  logEl.prepend(div);
+  // 200개까지만 유지
+  while (logEl.children.length > 200) logEl.removeChild(logEl.lastChild);
+}
+
+function setStatus(text, ok) {
+  const el = $("status");
+  el.textContent = text;
+  el.className = ok === true ? "ok" : ok === false ? "bad" : "";
+}
+
+/* ---------- SDK 이벤트 처리 (검증된 형식 기준) ---------- */
+// handleMessageReceived 콜백: (action, message)
+function handleSdkMessage(action, message) {
+  let msgText;
+  try { msgText = JSON.stringify(message); } catch (e) { msgText = String(message); }
+  logLine("SDK [" + action + "] " + msgText);
+  if (!message) return;
+
+  if (action === "MESSAGE") {
+    // 일반 채팅: message = { userId, userNickname, message, ... }
+    onChatMessage({ text: message.message || "", nickname: message.userNickname || message.userId || "" });
+    return;
+  }
+  if (action === "ADBALLOON_GIFTED" || action === "videoballoon_gifted") {
+    // 광고/비디오 별풍선: message.count 가 개수
+    const count = Number(message.count);
+    const nickname = message.userNickname || message.usernickname || message.userId || message.userid || "";
+    if (!Number.isNaN(count)) {
+      onDonation({ count, nickname, user: message.userId || message.userid || nickname });
+    } else {
+      logLine("⚠️ 별풍선 액션(" + action + ")이 왔으나 count를 못 읽음: " + msgText, "log-err");
+    }
+    return;
+  }
+  // JOIN / OUT / SUBSCRIBED / WHISPER 등은 로그만 남김
+}
+
+// bindDebuggingChannel 콜백: (type, alias, code, packet, retCode)
+// 모든 원시 패킷이 여기로 오며, 일반 별풍선(code 18)은 여기서만 잡힌다.
+function handleDebugPacket(type, alias, code, packet, retCode) {
+  let packetText;
+  try { packetText = JSON.stringify(packet); } catch (e) { packetText = String(packet); }
+  logLine("DEBUG [" + type + "] alias=" + alias + " code=" + code + " packet=" + packetText + " ret=" + retCode);
+  if (code !== 18 && alias !== "SVC_SENDBALLOON") return;
+  const arr = Array.isArray(packet) ? packet : [];
+  const count = Number(arr[EVENT_CONFIG.balloonPacketCountIndex]);
+  const nickname = arr[2] || "";
+  const userId = arr[0] || "";
+  if (Number.isNaN(count)) {
+    logLine("⚠️ 별풍선 패킷(code 18)이 왔으나 개수 필드(인덱스 " + EVENT_CONFIG.balloonPacketCountIndex + ")를 숫자로 못 읽음: " + packetText, "log-err");
+    return;
+  }
+  onDonation({ count, nickname, user: userId });
+}
+
+/* ---------- 신청 처리 ---------- */
+async function sendSongRequest(title, requester) {
+  try {
+    const res = await fetch("/api/add", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, requester }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      logLine("🎵 신청곡 전송됨: '" + data.item.title + "' (신청자: " + (requester || "-") + ") → 대기열 #" + data.item.id, "log-song");
+    } else {
+      logLine("❌ 신청곡 전송 실패: " + (data.error || ""), "log-err");
+    }
+  } catch (e) {
+    logLine("❌ 서버(/api/add)에 연결 실패 — server.py가 켜져 있는지 확인: " + e.message, "log-err");
+  }
+}
+
+function onDonation(donation) {
+  if (donation.count !== EVENT_CONFIG.balloonCount) {
+    logLine("별풍선 " + donation.count + "개 감지 — 신청 기준(" + EVENT_CONFIG.balloonCount + "개)과 달라 무시함 (후원자: " + (donation.nickname || donation.user || "-") + ")", "log-info");
+    return;
+  }
+  const who = donation.nickname || donation.user || "알 수 없음";
+  logLine("⭐ 별풍선 " + donation.count + "개 감지! 후원자: " + who +
+    " — 앞으로 " + (EVENT_CONFIG.waitForMessageMs / 1000) + "초 안에 같은 사람이 보내는 메시지를 신청곡으로 받습니다.", "log-donation");
+  pendingDonation = { user: String(donation.user || who), nickname: who, time: Date.now() };
+  $("pending").textContent = "⏳ " + who + " 님의 신청곡 메시지를 기다리는 중… (10초)";
+  clearTimeout(pendingTimer);
+  pendingTimer = setTimeout(() => {
+    if (pendingDonation) {
+      logLine("⌛ " + pendingDonation.nickname + " 님의 메시지가 10초 안에 오지 않아 이번 후원은 신청 없이 넘깁니다.", "log-info");
+      pendingDonation = null;
+      $("pending").textContent = "";
+    }
+  }, EVENT_CONFIG.waitForMessageMs);
+}
+
+function onChatMessage(msg) {
+  if (!pendingDonation) return;
+  if (!msg.text || !msg.text.trim()) return; // 빈 메시지는 신청이 아님
+  const sameUser = !msg.nickname || !pendingDonation.nickname ||
+    String(msg.nickname) === String(pendingDonation.nickname);
+  if (!sameUser) return; // 다른 사람 채팅은 신청이 아님
+  const title = msg.text;
+  const requester = pendingDonation.nickname;
+  pendingDonation = null;
+  clearTimeout(pendingTimer);
+  $("pending").textContent = "";
+  logLine("🎵 신청곡 확정: '" + title + "' (신청자: " + requester + ")", "log-song");
+  sendSongRequest(title, requester);
+}
+
+/* ---------- SOOP Chat SDK 연결 (검증된 API 기준) ---------- */
+//   const chat = new window.SOOP.ChatSDK(CLIENT_ID, CLIENT_SECRET);
+//   chat.setAuth(access_token);
+//   chat.handleMessageReceived((action, message) => ...);
+//   chat.bindDebuggingChannel((type, alias, code, packet, retCode) => ...);
+//   await chat.connect();
+//   ※ 이 SDK는 본인(토큰 소유자) 방송에만 연결됩니다. 채널 ID를 넘기는
+//     메서드는 없으며, connect()가 access_token으로 방송 정보를 조회합니다.
+//   ※ init() / on() / addEventListener() / subscribe() / onMessage() /
+//     setChannel() / join() 메서드는 SDK에 없습니다. 호출하면 안 됩니다.
+async function connect() {
+  const clientId = $("client-id").value.trim();
+  const clientSecret = $("client-secret").value.trim();
+  const token = $("access-token").value.trim();
+  const channelId = $("channel-id").value.trim();
+  const balloonCount = parseInt($("balloon-count").value, 10) || 10;
+  EVENT_CONFIG.balloonCount = balloonCount;
+
+  if (!clientId || !clientSecret || !token) {
+    setStatus("CLIENT_ID / CLIENT_SECRET / access_token을 모두 입력하세요.", false);
+    return;
+  }
+  if (typeof window.SOOP === "undefined" || !window.SOOP.ChatSDK) {
+    setStatus("SOOP Chat SDK 스크립트를 불러오지 못했습니다. 인터넷 연결을 확인하세요.", false);
+    logLine("❌ window.SOOP.ChatSDK가 없습니다. SDK 스크립트 로드 실패.", "log-err");
+    return;
+  }
+
+  setStatus("연결 중…", null);
+  logLine("연결 시도 중… (채널은 access_token 소유자 방송으로 자동 결정됨" + (channelId ? ", 입력된 채널 ID: " + channelId : "") + "), 별풍선 기준: " + balloonCount + "개", "log-info");
+
+  try {
+    chat = new window.SOOP.ChatSDK(clientId, clientSecret);
+    chat.setAuth(token);
+
+    // 검증된 구독 방식 (SDK 소스 기준 — on/addEventListener/subscribe 없음)
+    chat.handleMessageReceived(handleSdkMessage);
+    logLine("구독: handleMessageReceived 등록됨 (채팅 MESSAGE / 광고 별풍선 ADBALLOON_GIFTED)", "log-info");
+    if (typeof chat.handleReady === "function") {
+      chat.handleReady(() => { logLine("✅ 채팅방 입장 완료 (ready)", "log-info"); });
+    }
+    if (typeof chat.handleError === "function") {
+      chat.handleError((e) => { logLine("❌ SDK 오류: " + (e && e.message ? e.message : e), "log-err"); });
+    }
+    if (typeof chat.handleChatClosed === "function") {
+      chat.handleChatClosed(() => { setStatus("채팅방 종료됨", false); logLine("채팅방이 닫혔습니다.", "log-info"); });
+    }
+    // 일반 별풍선(code 18)은 이 디버깅 채널로만 온다
+    if (typeof chat.bindDebuggingChannel === "function") {
+      chat.bindDebuggingChannel(handleDebugPacket);
+      logLine("구독: bindDebuggingChannel 등록됨 (별풍선 원시 패킷 code 18 감지용)", "log-info");
+    } else {
+      logLine("⚠️ bindDebuggingChannel 메서드가 없음 — 별풍선 감지가 안 될 수 있습니다.", "log-err");
+    }
+
+    const result = chat.connect();
+    if (result && typeof result.then === "function") await result;
+    connected = true;
+    setStatus("연결됨 — 내 방송 채팅을 받는 중", true);
+    logLine("✅ 연결됨. 이제 별풍선 10개를 쏘거나 채팅을 쳐서 디버그 로그에 이벤트가 찍히는지 확인하세요.", "log-info");
+    $("connect-btn").disabled = true;
+    $("disconnect-btn").disabled = false;
+  } catch (e) {
+    connected = false;
+    setStatus("연결 실패: " + e.message, false);
+    logLine("❌ 연결 실패: " + (e && e.message ? e.message : e), "log-err");
+    logLine("힌트: CLIENT_ID/SECRET/token이 맞는지, Consent 스코프 심사가 필요한 기능인지 README를 확인하세요.", "log-info");
+  }
+}
+
+function disconnect() {
+  try {
+    if (chat && typeof chat.disconnect === "function") chat.disconnect();
+    if (chat && typeof chat.close === "function") chat.close();
+  } catch (e) {}
+  chat = null; connected = false;
+  setStatus("미연결", null);
+  logLine("연결 해제됨.", "log-info");
+  $("connect-btn").disabled = false;
+  $("disconnect-btn").disabled = true;
+}
+
+$("connect-btn").addEventListener("click", connect);
+$("disconnect-btn").addEventListener("click", disconnect);
+$("clear-log-btn").addEventListener("click", () => { logEl.innerHTML = ""; });
+$("manual-send-btn").addEventListener("click", async () => {
+  const title = $("manual-title").value.trim();
+  if (!title) { $("manual-msg").textContent = "곡명을 입력하세요."; return; }
+  $("manual-msg").textContent = "보내는 중…";
+  await sendSongRequest(title, $("manual-requester").value.trim());
+  $("manual-msg").textContent = "전송 시도 완료 — 로그를 확인하세요.";
+});
+
+// config.json에서 채널 ID·별풍선 개수를 미리 채워두기
+fetch("/api/queue").then((r) => r.json()).then((d) => {
+  if (d.config) {
+    if (d.config.channel_id) $("channel-id").value = d.config.channel_id;
+    if (d.config.balloon_count) $("balloon-count").value = d.config.balloon_count;
+  }
+}).catch(() => {});
+
+logLine("리스너 준비 완료. 연결 정보를 입력하고 '연결'을 누르세요.", "log-info");
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "channel_id": "",
+  "balloon_count": 10,
+  "port": 8765,
+  "youtube_api_key": "",
+  "yt_dlp_path": "yt-dlp"
+}

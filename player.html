@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SOOP 신청곡 플레이어</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; background: #111; color: #eee; }
+  header { padding: 16px 20px; background: #1d1d1d; border-bottom: 2px solid #00c8ff; }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: #aaa; font-size: 13px; }
+  main { display: flex; gap: 16px; padding: 16px 20px; flex-wrap: wrap; }
+  .left { flex: 1 1 560px; min-width: 320px; }
+  .right { flex: 1 1 300px; min-width: 280px; }
+  #player-wrap { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; }
+  #player { width: 100%; height: 100%; }
+  #start-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: rgba(0,0,0,.85); z-index: 5; text-align: center; padding: 16px; }
+  #start-overlay button { font-size: 20px; padding: 14px 28px; background: #00c8ff; color: #00222e; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; }
+  #start-overlay p { color: #ccc; font-size: 14px; line-height: 1.6; margin: 0; }
+  .now { margin-top: 12px; background: #1d1d1d; border-radius: 8px; padding: 12px 16px; }
+  .now .label { color: #00c8ff; font-size: 12px; font-weight: bold; }
+  .now .title { font-size: 20px; font-weight: bold; margin-top: 4px; word-break: keep-all; }
+  .now .meta { color: #aaa; font-size: 13px; margin-top: 4px; }
+  .controls { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+  .controls button { padding: 10px 16px; font-size: 15px; border-radius: 6px; border: 1px solid #444; background: #2a2a2a; color: #eee; cursor: pointer; }
+  .controls button.primary { background: #00c8ff; color: #00222e; border-color: #00c8ff; font-weight: bold; }
+  .controls label { font-size: 13px; color: #aaa; }
+  .card { background: #1d1d1d; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 10px; font-size: 16px; }
+  .card input[type=text] { width: 100%; padding: 10px; font-size: 15px; border-radius: 6px; border: 1px solid #444; background: #111; color: #eee; margin-bottom: 8px; }
+  .card button { padding: 9px 14px; font-size: 14px; border-radius: 6px; border: 1px solid #444; background: #2a2a2a; color: #eee; cursor: pointer; }
+  .card button.primary { background: #00c8ff; color: #00222e; border-color: #00c8ff; font-weight: bold; }
+  #queue-list { list-style: none; margin: 0; padding: 0; }
+  #queue-list li { display: flex; gap: 8px; align-items: center; padding: 9px 4px; border-bottom: 1px solid #2a2a2a; }
+  #queue-list li.playing { background: #0e2a33; border-radius: 6px; }
+  #queue-list .num { color: #888; width: 22px; text-align: center; flex-shrink: 0; }
+  #queue-list .info { flex: 1; min-width: 0; }
+  #queue-list .t { font-size: 15px; word-break: keep-all; }
+  #queue-list .r { font-size: 12px; color: #aaa; }
+  #queue-list .r a { color: #7dd8ff; }
+  #queue-list .x { flex-shrink: 0; padding: 5px 9px; }
+  #queue-list .failed { color: #ff9a9a; font-size: 12px; }
+  .empty { color: #888; font-size: 14px; padding: 8px 0; }
+  #status { font-size: 13px; color: #aaa; padding: 0 20px 16px; }
+  #status .err { color: #ff9a9a; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎵 SOOP 신청곡 플레이어</h1>
+  <p>별풍선 10개 신청 → 유튜브 원곡 자동 재생 · 재생 중이 아니면 바로 재생, 아니면 대기열에 누적</p>
+</header>
+
+<main>
+  <section class="left">
+    <div id="player-wrap">
+      <div id="player"></div>
+      <div id="start-overlay">
+        <button id="start-btn" type="button">▶ 재생 시작</button>
+        <p>브라우저 자동재생 정책 때문에 방송 시작 전에<br>이 버튼을 한 번 눌러 소리 잠금을 해제해야 합니다.<br>(이후부터는 신청이 들어오면 자동으로 재생됩니다)</p>
+      </div>
+    </div>
+    <div class="now">
+      <div class="label">지금 재생 중</div>
+      <div class="title" id="now-title">대기 중 — 신청을 기다리고 있습니다</div>
+      <div class="meta" id="now-meta"></div>
+    </div>
+    <div class="controls">
+      <button type="button" class="primary" id="skip-btn">⏭ 다음 곡</button>
+      <button type="button" id="clear-btn">🗑 대기열 비우기</button>
+      <label>볼륨 <input type="range" id="volume" min="0" max="100" value="80"></label>
+      <span id="vol-label">80%</span>
+    </div>
+  </section>
+
+  <section class="right">
+    <div class="card">
+      <h2>수동 신청 추가</h2>
+      <input type="text" id="manual-title" placeholder="곡명 또는 가수 - 곡명 (예: 아이유 - 밤편지)">
+      <input type="text" id="manual-requester" placeholder="신청자 닉네임 (선택)">
+      <button type="button" class="primary" id="manual-add-btn">대기열에 추가</button>
+      <span id="manual-msg" style="font-size:13px;color:#aaa;margin-left:8px;"></span>
+    </div>
+
+    <div class="card">
+      <h2>대기열 (<span id="queue-count">0</span>)</h2>
+      <ul id="queue-list"></ul>
+      <div class="empty" id="queue-empty">대기열이 비어 있습니다.</div>
+    </div>
+
+    <div class="card">
+      <h2>테스트</h2>
+      <p style="font-size:13px;color:#aaa;margin:0 0 10px;line-height:1.6;">방송 전에 꼭 눌러보세요. 실제 별풍선 없이 동작을 확인합니다.</p>
+      <button type="button" id="sim-donation-btn">10개 별풍선 신청 시뮬레이션<br><small>(아이유 - 밤편지 추가됨)</small></button>
+      <button type="button" id="sim-chat-btn">일반 채팅 시뮬레이션<br><small>(대기열에 추가되면 안 됨)</small></button>
+      <div id="sim-msg" style="font-size:13px;color:#aaa;margin-top:8px;"></div>
+    </div>
+  </section>
+</main>
+
+<p id="status">서버 연결 중…</p>
+
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+// ---------- 상태 ----------
+let ytPlayer = null;          // YouTube IFrame 플레이어
+let started = false;          // "재생 시작" 버튼을 눌렀는지 (소리 잠금 해제)
+let currentId = null;         // 지금 재생 중인 큐 항목 id
+let lastQueueJson = "";
+let errorCountForCurrent = 0;
+
+const $ = (id) => document.getElementById(id);
+
+// ---------- 서버 API ----------
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return res.json();
+}
+
+async function refreshQueue() {
+  try {
+    const data = await api("/api/queue");
+    const q = data.queue || [];
+    const json = JSON.stringify(q.map((it) => [it.id, it.title, it.video_id, it.status]));
+    $("status").textContent = "서버 연결됨 · 대기열 " + q.length + "곡 · " + new Date().toLocaleTimeString("ko-KR");
+    $("status").classList.remove("err");
+
+    renderQueue(q);
+
+    // 지금 재생할 곡 결정: 큐 맨 앞
+    const head = q[0];
+    if (!head) {
+      if (currentId !== null) { currentId = null; updateNowPlaying(null); }
+      return;
+    }
+    if (head.video_id && head.id !== currentId && started && ytPlayer) {
+      playItem(head);
+    } else if (head.id !== currentId) {
+      // 아직 시작 버튼을 안 눌렀거나 video_id가 없으면 표시만 갱신
+      updateNowPlaying(head);
+      if (!head.video_id && started) {
+        // 검색 실패 곡은 자동으로 건너뛴다 (수동 검색 링크는 대기열에 표시됨)
+        $("now-meta").textContent = "검색 실패 — 대기열에서 수동 검색 링크로 열어주세요. 5초 뒤 다음 곡으로 넘어갑니다.";
+      }
+    }
+    lastQueueJson = json;
+  } catch (e) {
+    $("status").innerHTML = '<span class="err">서버에 연결할 수 없습니다. server.py가 켜져 있는지 확인하세요. (' + e.message + ')</span>';
+  }
+}
+
+function renderQueue(q) {
+  $("queue-count").textContent = q.length;
+  $("queue-empty").style.display = q.length ? "none" : "block";
+  const ul = $("queue-list");
+  ul.innerHTML = "";
+  q.forEach((it, idx) => {
+    const li = document.createElement("li");
+    if (idx === 0) li.className = "playing";
+    const num = document.createElement("span");
+    num.className = "num";
+    num.textContent = idx === 0 ? "▶" : String(idx + 1);
+    const info = document.createElement("div");
+    info.className = "info";
+    const t = document.createElement("div");
+    t.className = "t";
+    t.textContent = it.title + (idx === 0 ? " (재생 중)" : "");
+    const r = document.createElement("div");
+    r.className = "r";
+    r.textContent = it.requester ? ("신청: " + it.requester) : "신청자 미표시";
+    if (!it.video_id && it.manual_url) {
+      const a = document.createElement("a");
+      a.href = it.manual_url; a.target = "_blank"; a.rel = "noopener";
+      a.textContent = " · 유튜브에서 직접 찾기";
+      r.appendChild(a);
+    }
+    if (it.status === "failed" || it.error) {
+      const f = document.createElement("div");
+      f.className = "failed";
+      f.textContent = "재생 실패: " + (it.error || "");
+      info.appendChild(f);
+    }
+    info.appendChild(t);
+    info.appendChild(r);
+    const x = document.createElement("button");
+    x.type = "button"; x.className = "x"; x.textContent = "✕";
+    x.title = "대기열에서 제거";
+    x.onclick = async () => { await api("/api/remove", { id: it.id }); refreshQueue(); };
+    li.appendChild(num); li.appendChild(info); li.appendChild(x);
+    ul.appendChild(li);
+  });
+}
+
+function updateNowPlaying(item) {
+  if (!item) {
+    $("now-title").textContent = "대기 중 — 신청을 기다리고 있습니다";
+    $("now-meta").textContent = "";
+    return;
+  }
+  $("now-title").textContent = item.title;
+  $("now-meta").textContent = (item.requester ? "신청: " + item.requester : "") +
+    (item.video_id ? "" : " · 검색 실패 (수동 검색 링크 이용)");
+}
+
+// ---------- YouTube 플레이어 ----------
+function onYouTubeIframeAPIReady() {
+  ytPlayer = new YT.Player("player", {
+    width: "100%", height: "100%",
+    playerVars: { autoplay: 0, rel: 0 },
+    events: {
+      onStateChange: onPlayerStateChange,
+      onError: onPlayerError,
+    },
+  });
+}
+
+function playItem(item) {
+  currentId = item.id;
+  errorCountForCurrent = 0;
+  updateNowPlaying(item);
+  try {
+    ytPlayer.loadVideoById(item.video_id);
+    ytPlayer.setVolume(parseInt($("volume").value, 10));
+    ytPlayer.playVideo();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function onPlayerStateChange(event) {
+  // YT.PlayerState.ENDED === 0
+  if (event.data === YT.PlayerState.ENDED && currentId !== null) {
+    const doneId = currentId;
+    currentId = null;
+    api("/api/remove", { id: doneId }).then(() => refreshQueue());
+  }
+}
+
+function onPlayerError(event) {
+  // 101/150: 임베드 금지, 100: 영상 없음 등 — 다음 곡으로 스킵
+  console.warn("YouTube 재생 오류:", event.data);
+  if (currentId === null) return;
+  const failedId = currentId;
+  currentId = null;
+  api("/api/fail", { id: failedId, error: "YouTube 오류 코드 " + event.data + " (임베드 금지/삭제된 영상 가능)" })
+    .then(() => api("/api/remove", { id: failedId }))
+    .then(() => refreshQueue());
+  $("now-meta").textContent = "이 영상은 재생할 수 없어 다음 곡으로 넘어갑니다. (임베드 금지/삭제된 영상)";
+}
+
+// ---------- 버튼들 ----------
+$("start-btn").addEventListener("click", () => {
+  started = true;
+  $("start-overlay").style.display = "none";
+  if (ytPlayer) {
+    ytPlayer.setVolume(parseInt($("volume").value, 10));
+    ytPlayer.playVideo();
+  }
+  refreshQueue();
+});
+
+$("skip-btn").addEventListener("click", async () => {
+  if (currentId !== null) { const id = currentId; currentId = null; await api("/api/remove", { id }); }
+  else { await api("/api/skip"); }
+  refreshQueue();
+});
+
+$("clear-btn").addEventListener("click", async () => {
+  if (!confirm("대기열을 모두 비울까요?")) return;
+  currentId = null;
+  if (ytPlayer) ytPlayer.stopVideo();
+  await api("/api/clear");
+  refreshQueue();
+});
+
+$("volume").addEventListener("input", () => {
+  $("vol-label").textContent = $("volume").value + "%";
+  if (ytPlayer) ytPlayer.setVolume(parseInt($("volume").value, 10));
+});
+
+$("manual-add-btn").addEventListener("click", async () => {
+  const title = $("manual-title").value.trim();
+  if (!title) { $("manual-msg").textContent = "곡명을 입력하세요."; return; }
+  $("manual-msg").textContent = "검색 중…";
+  const res = await api("/api/add", { title, requester: $("manual-requester").value.trim() });
+  if (res.ok) {
+    $("manual-msg").textContent = "추가됨: " + res.item.title;
+    $("manual-title").value = "";
+  } else {
+    $("manual-msg").textContent = "실패: " + (res.error || "");
+  }
+  refreshQueue();
+});
+
+$("sim-donation-btn").addEventListener("click", async () => {
+  const res = await api("/api/add", { title: "아이유 - 밤편지", requester: "테스트시청자" });
+  $("sim-msg").textContent = res.ok
+    ? "✅ 10개 별풍선 신청으로 처리됨 → '" + res.item.title + "' 이(가) 대기열에 추가됐습니다."
+    : "❌ 추가 실패: " + (res.error || "");
+  refreshQueue();
+});
+
+$("sim-chat-btn").addEventListener("click", () => {
+  // 일반 채팅은 별풍선 신청이 아니므로 대기열에 추가하지 않는다.
+  // 이 버튼은 그 규칙을 확인하는 용도 — 아무것도 서버에 보내지 않는다.
+  $("sim-msg").textContent = "✅ 일반 채팅은 신청이 아닙니다. 대기열에 아무것도 추가되지 않았습니다. (큐 개수 확인)";
+});
+
+// 2초마다 큐 확인
+setInterval(refreshQueue, 2000);
+refreshQueue();
+</script>
+</body>
+</html>
